@@ -419,6 +419,7 @@ class Ops:
                 stop_at=None if only else sel.get("stop_at"),
                 env=env,
                 slow=bool(self.cfg.get("slow") or spec.get("slow")),
+                census=bool(self.cfg.get("wait_census")),
             )
         except SystemExit as e:
             raise RuntimeError(f"could not start {run_id} on {vm}") from e
@@ -1677,6 +1678,7 @@ def config_from_args(args: argparse.Namespace) -> dict[str, Any]:
         "prefix": prefix,
         "slow": args.slow,
         "debug_logs": args.debug_logs,
+        "wait_census": bool(getattr(args, "wait_census", False)),
         "job_timeout": args.job_timeout,
         "create_wait": args.create_wait,
         "max_clusters": max_clusters,

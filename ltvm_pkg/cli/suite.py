@@ -1,5 +1,5 @@
 """CLI layer for ``ltvm suite``: run / status / collect / queue /
-timings over ``ltvm_pkg.suite_run``."""
+timings / waits over ``ltvm_pkg.suite_run``."""
 
 from __future__ import annotations
 
@@ -53,3 +53,8 @@ def cmd_suite_queue(args: argparse.Namespace) -> int:
 def cmd_suite_timings(args: argparse.Namespace) -> int:
     """Show or import the local subtest timings the queue plans by."""
     return _call("cmd_suite_timings", args)
+
+
+def cmd_suite_waits(args: argparse.Namespace) -> int:
+    """Report where runs taken with --wait-census spent their time."""
+    return _call("cmd_suite_waits", args)

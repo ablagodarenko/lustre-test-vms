@@ -767,6 +767,22 @@ them.  The `*.debug_log.*` files stay in the guest unless `collect` or
 `run --wait` is given `--debug-logs`; the summary says how many were
 left.
 
+To see where a run's time goes, add `--wait-census` to `suite run` or
+`suite queue`.  Every `sleep` the suite's shells run is logged with its
+subtest and call stack, and each node's CPU use is sampled once a
+second; `collect` brings both back under `waits/<node>/`.  Then:
+
+```bash
+ltvm suite waits ./ltvm-suite/co1-single/<run-id> --source <tree>/lustre/tests
+ltvm suite waits <queue-dir> -o waits.json   # every job of a queue
+```
+
+prints wall time split into sleeps, other idle (no node busy, no sleep:
+a timeout inside Lustre, a remote command) and busy, per suite and
+subtest, then the sleeps by call site and framework helper, and which
+timeout each one scales with.  Subtest edges come from whole-second
+banners, so per-subtest figures are good to about a second.
+
 For a single subtest by hand:
 
 ```bash

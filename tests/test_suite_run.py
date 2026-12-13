@@ -869,7 +869,9 @@ class TestCmdRun:
         monkeypatch.setattr(
             suite_run,
             "collect",
-            lambda t, rid, dest, debug_logs=False: dests.append(dest),
+            lambda t, rid, dest, debug_logs=False, final=True: dests.append(
+                dest
+            ),
         )
         mine = tmp_path / "mine"
         rc = suite_run.cmd_suite_run(
@@ -1123,7 +1125,9 @@ class TestCmdCollect:
         monkeypatch.setattr(
             suite_run,
             "collect",
-            lambda t, rid, dest, debug_logs=False: dests.append(dest),
+            lambda t, rid, dest, debug_logs=False, final=True: dests.append(
+                dest
+            ),
         )
         cwd = tmp_path / "work"
         cwd.mkdir()

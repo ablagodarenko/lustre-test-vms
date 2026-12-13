@@ -38,7 +38,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
-from . import vm_claim
+from . import vm_claim, wait_census
 from .qemu_run import die, is_running
 from .vm_net import SSH_OPTS, sshpass_argv, sshpass_ssh_argv
 from .vm_state import (
@@ -182,8 +182,10 @@ def run_script(
     env: list[str] | None = None,
     reformat: bool = True,
     slow: bool = False,
+    census: bool = False,
 ) -> str:
-    """The run.sh a suite run executes in the guest."""
+    """The run.sh a suite run executes in the guest.  *census* logs its
+    waits (wait_census)."""
     d = run_dir(run_id)
     auster = ["./auster", "-k", "-v"]
     if slow:
@@ -211,9 +213,18 @@ def run_script(
         "grep -o 'FSTYPE:-[a-z0-9]*' cfg/local.sh 2>/dev/null | tail -1 |"
         f" cut -d- -f2 > {d}/fstype",
         f"bash llmountcleanup.sh > {d}/cleanup.log 2>&1",
-        " ".join(env_assignments(env or []) + [shlex.join(auster)]),
-        f"echo rc=$? > {d}/done",
     ]
+    if census:
+        lines += wait_census.run_lines(run_id)
+    lines.append(" ".join(env_assignments(env or []) + [shlex.join(auster)]))
+    if census:
+        lines += [
+            "rc=$?",
+            f": > {wait_census.run_dir(run_id)}/stop",
+            f"echo rc=$rc > {d}/done",
+        ]
+    else:
+        lines.append(f"echo rc=$? > {d}/done")
     return "\n".join(lines) + "\n"
 
 
@@ -595,15 +606,10 @@ def count_debug_logs(t: SuiteTarget, run_id: str) -> tuple[int, int] | None:
     return len(sizes), sum(sizes)
 
 
-def collect(
-    t: SuiteTarget, run_id: str, dest: Path, debug_logs: bool = False
-) -> tuple[int, int] | None:
-    """Copy the run back; returns the debug logs left behind, if any
-    were and they could be counted."""
-    dest.mkdir(parents=True, exist_ok=True)
+def _rsync(argv: list[str], node: str) -> None:
     try:
         r = subprocess.run(
-            rsync_argv(t, run_id, dest, debug_logs),
+            argv,
             capture_output=True,
             text=True,
             start_new_session=True,
@@ -612,10 +618,51 @@ def collect(
         die("rsync is not installed on this host")
     # 24: files vanished while copying, which a running suite does.
     if r.returncode not in (0, 24):
-        die(
-            f"rsync from {t.exec_node} failed (rc={r.returncode}): "
-            f"{r.stderr.strip()}"
-        )
+        die(f"rsync from {node} failed (rc={r.returncode}): {r.stderr.strip()}")
+
+
+def census_rsync_argv(node: str, run_id: str, dest: Path) -> list[str]:
+    ip = VMInfo.load(node).ip
+    ssh = shlex.join([*sshpass_argv(), "ssh", *SSH_OPTS, *_SSH_EXTRA])
+    return [
+        "rsync",
+        "-a",
+        "-e",
+        ssh,
+        f"root@{ip}:{wait_census.run_dir(run_id)}/",
+        f"{dest}/waits/{node}/",
+    ]
+
+
+def collect_census(
+    t: SuiteTarget, run_id: str, dest: Path, final: bool = True
+) -> None:
+    """Copy each node's wait census into dest/waits/<node>/; when the
+    run is over (*final*), stop its samplers first."""
+    for node in t.nodes:
+        if final:
+            try:
+                _ssh(node, wait_census.stop_command(run_id), timeout=30)
+            except Unreachable:
+                continue
+        (dest / "waits" / node).mkdir(parents=True, exist_ok=True)
+        _rsync(census_rsync_argv(node, run_id, dest), node)
+
+
+def collect(
+    t: SuiteTarget,
+    run_id: str,
+    dest: Path,
+    debug_logs: bool = False,
+    final: bool = True,
+) -> tuple[int, int] | None:
+    """Copy the run back; returns the debug logs left behind, if any
+    were and they could be counted.  A run with the wait census brings
+    each node's back too; *final* (the run is over) stops its samplers."""
+    dest.mkdir(parents=True, exist_ok=True)
+    _rsync(rsync_argv(t, run_id, dest, debug_logs), t.exec_node)
+    if wait_census.enabled(dest):
+        collect_census(t, run_id, dest, final)
     if debug_logs:
         return None
     skipped = count_debug_logs(t, run_id)
@@ -796,8 +843,10 @@ def start(
     env: list[str] | None = None,
     reformat: bool = True,
     slow: bool = False,
+    census: bool = False,
 ) -> None:
     """Write run.sh for *suite* and start it detached on the target.
+    *census* sets up the wait census on every node first.
 
     Raises Unreachable when the node does not answer and RuntimeError
     when the launch fails; a bad layout still dies, as for `suite run`.
@@ -823,7 +872,10 @@ def start(
         env=env,
         reformat=reformat,
         slow=slow,
+        census=census,
     )
+    if census:
+        start_census(t, run_id, libdir)
     r = _ssh(
         t.exec_node,
         launch_command(run_id, boot_ids(t.nodes)),
@@ -834,6 +886,24 @@ def start(
         raise RuntimeError(
             f"could not start {run_id} on {t.exec_node}: {r.stderr.strip()}"
         )
+
+
+def start_census(t: SuiteTarget, run_id: str, libdir: str) -> None:
+    """Install the wait census on every node and start its samplers."""
+    text = wait_census.script_text()
+    for node in t.nodes:
+        role = "exec" if node == t.exec_node else "node"
+        r = _ssh(
+            node,
+            wait_census.setup_command(run_id, libdir, role),
+            stdin=text,
+            timeout=60,
+        )
+        if r.returncode != 0:
+            raise RuntimeError(
+                f"could not set up the wait census on {node}: "
+                f"{r.stderr.strip()}"
+            )
 
 
 def wait_command(run_id: str, seconds: int) -> str:
@@ -994,6 +1064,7 @@ def cmd_suite_run(args: argparse.Namespace) -> int:
             env=env,
             reformat=not args.no_reformat,
             slow=args.slow,
+            census=getattr(args, "wait_census", False),
         )
     except Unreachable as e:
         die(str(e), EXIT_UNREACHABLE)
@@ -1172,7 +1243,13 @@ def cmd_suite_collect(args: argparse.Namespace) -> int:
     dest = results_dest(args.results_dir, t.name, args.run_id)
     check_dest(dest)
     _note(f"collecting {args.run_id} to {dest}", args.json)
-    skipped = collect(t, args.run_id, dest, getattr(args, "debug_logs", False))
+    skipped = collect(
+        t,
+        args.run_id,
+        dest,
+        getattr(args, "debug_logs", False),
+        final=status.state != "running",
+    )
     if status.state != "running":
         learn(dest)
     summary = summarize(dest)
@@ -1193,5 +1270,11 @@ def cmd_suite_queue(args: argparse.Namespace) -> int:
 
 def cmd_suite_timings(args: argparse.Namespace) -> int:
     from .suite_queue import cmd_suite_timings as run
+
+    return run(args)
+
+
+def cmd_suite_waits(args: argparse.Namespace) -> int:
+    from .wait_report import cmd_suite_waits as run
 
     return run(args)
