@@ -996,6 +996,7 @@ def _require_cluster_memory(
     os_target: str | None,
     wait_seconds: int,
     unmerged_ram: bool = False,
+    owner_id: str | None = None,
 ) -> None:
     """Refuse a cluster whose nodes cannot all start, before any does.
 
@@ -1045,7 +1046,9 @@ def _require_cluster_memory(
         verdict = (
             None
             if wait_seconds
-            else live_admits(list(sizes.values()), unmerged_ram, kind="node")
+            else live_admits(
+                list(sizes.values()), unmerged_ram, kind="node", owner=owner_id
+            )
         )
         if verdict is None:
             return
@@ -1324,6 +1327,7 @@ def cmd_cluster_create(args: argparse.Namespace) -> None:
         os_target,
         wait_seconds,
         unmerged_ram=shared_ram or no_ksm,
+        owner_id=owner_id,
     )
 
     print(f"=== Creating cluster '{cluster_name}' ===", flush=True)
