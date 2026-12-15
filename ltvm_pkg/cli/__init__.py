@@ -139,6 +139,7 @@ from ltvm_pkg.cli.fetch import (  # noqa: E402
     cmd_promote,
     cmd_publish,
 )
+from ltvm_pkg.cli.host import cmd_host_capacity  # noqa: E402
 from ltvm_pkg.cli.make import (  # noqa: E402
     cmd_make_install,
     cmd_make_reinstall,
@@ -289,6 +290,7 @@ __all__ = [
     "cmd_deploy",
     "cmd_destroy",
     "cmd_doctor",
+    "cmd_host_capacity",
     "cmd_fetch",
     "cmd_list",
     "cmd_llmount",
